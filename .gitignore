@@ -5,3 +5,4 @@ stack.md
 .venv
 notes/
 data/processed/
+__pycache__/

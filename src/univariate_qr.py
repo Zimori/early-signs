@@ -65,40 +65,42 @@ targets = [
     (20, "avg_annual", 100 * ((data["gdp"].shift(-20) / data["gdp"]) ** (1 / 5) - 1)),
 ]
 
-for h, target_name, target in targets:
-    table = pd.DataFrame(predictors)
-    table["target"] = target
-    table = table.loc[FIRST:LAST]
-    table = table[table.index <= pd.Period(LAST, freq="Q") - h]  # target must be inside the sample
-    assert table.notna().all().all(), table.columns[table.isna().any()].tolist()
-    y = table["target"]
+# guarded so src/lasso_qr.py can import the predictors and targets
+if __name__ == "__main__":
+    for h, target_name, target in targets:
+        table = pd.DataFrame(predictors)
+        table["target"] = target
+        table = table.loc[FIRST:LAST]
+        table = table[table.index <= pd.Period(LAST, freq="Q") - h]  # target must be inside the sample
+        assert table.notna().all().all(), table.columns[table.isna().any()].tolist()
+        y = table["target"]
 
-    baseline = sm.QuantReg(y, pd.Series(1.0, index=y.index)).fit(q=QUANTILE)
-    baseline_loss = pinball(y, baseline.fittedvalues)
+        baseline = sm.QuantReg(y, pd.Series(1.0, index=y.index)).fit(q=QUANTILE)
+        baseline_loss = pinball(y, baseline.fittedvalues)
 
-    rows = []
-    for name in predictors:
-        x = sm.add_constant(table[name])
-        # default is 1000 steps, credit gap with the y/y target needs about 1600
-        fit = sm.QuantReg(y, x).fit(q=QUANTILE, max_iter=5000)
-        loss = pinball(y, fit.fittedvalues)
-        # the baseline is nested in every model, so in-sample it can't do better
-        assert loss <= baseline_loss + 1e-9, name
-        rows.append({
-            "predictor": name,
-            "coef": fit.params[name],
-            # 20-quarter targets overlap by 19 quarters, so the p-value is meaningless there
-            "p_value": fit.pvalues[name] if h == 1 else None,
-            "pinball": loss,
-            "gain_vs_baseline_%": 100 * (1 - loss / baseline_loss),
-            # y/y target shares 3 of its 4 quarters with this predictor, so it wins by construction
-            "mechanical": target_name == "yoy" and name == "gdp_growth_annual",
-        })
+        rows = []
+        for name in predictors:
+            x = sm.add_constant(table[name])
+            # default is 1000 steps, credit gap with the y/y target needs about 1600
+            fit = sm.QuantReg(y, x).fit(q=QUANTILE, max_iter=5000)
+            loss = pinball(y, fit.fittedvalues)
+            # the baseline is nested in every model, so in-sample it can't do better
+            assert loss <= baseline_loss + 1e-9, name
+            rows.append({
+                "predictor": name,
+                "coef": fit.params[name],
+                # 20-quarter targets overlap by 19 quarters, so the p-value is meaningless there
+                "p_value": fit.pvalues[name] if h == 1 else None,
+                "pinball": loss,
+                "gain_vs_baseline_%": 100 * (1 - loss / baseline_loss),
+                # y/y target shares 3 of its 4 quarters with this predictor, so it wins by construction
+                "mechanical": target_name == "yoy" and name == "gdp_growth_annual",
+            })
 
-    results = pd.DataFrame(rows).sort_values("pinball").reset_index(drop=True)
-    results.index += 1
+        results = pd.DataFrame(rows).sort_values("pinball").reset_index(drop=True)
+        results.index += 1
 
-    print(f"\ntarget {target_name}, sample: {y.index[0]} to {y.index[-1]} ({len(y)} quarters), quantile {QUANTILE}, h={h}")
-    print(f"baseline (no predictor): 5% quantile {baseline.params.iloc[0]:.2f} pp, pinball {baseline_loss:.4f}")
-    print(results.round(4).to_string())
-    results.to_csv(f"report/univariate_qr_h{h}_{target_name}.csv", index_label="rank")
+        print(f"\ntarget {target_name}, sample: {y.index[0]} to {y.index[-1]} ({len(y)} quarters), quantile {QUANTILE}, h={h}")
+        print(f"baseline (no predictor): 5% quantile {baseline.params.iloc[0]:.2f} pp, pinball {baseline_loss:.4f}")
+        print(results.round(4).to_string())
+        results.to_csv(f"report/univariate_qr_h{h}_{target_name}.csv", index_label="rank")
