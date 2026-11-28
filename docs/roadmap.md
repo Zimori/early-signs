@@ -26,6 +26,7 @@ Exit: one command rebuilds the dataset from raw downloads.
 
 - [x] Univariate quantile regressions at 5%, at 1 quarter, ranked by fit as in the note's Chart 1 (`src/univariate_qr.py`). Run on two targets, since the note doesn't define its own (see the [README](../README.md#target)).
 - [x] The same at 20 quarters (in-sample only, see [scope](scope.md)). One target, average annual growth over five years (see the [README](../README.md#target)).
+- [x] Noise floor (`src/noise_floor.py`, `report/noise_floor.csv`). In-sample, any extra regressor lowers the pinball loss, and persistent ones lower it more on overlapping targets. So each predictor is compared with 500 draws of AR(1) noise that has its own lag-1 autocorrelation, and `noise_share` is the share of draws that do at least as well (a simulated p-value that doesn't assume independent errors, unlike QuantReg's). Year on year at 1 quarter: household and private debt clear it easily (0.004), corporate debt too (0.03), the VIX is borderline (0.05), and the credit gap doesn't (0.09): with an autocorrelation of 0.95, noise like it gains 7.7% at the median. Quarter on quarter: US and French shares and the VIX clear 5%, debt doesn't. At 20 quarters nothing does (10-year rate 0.11, credit gap 0.33). These are 20 tests per target, so about one false positive is expected at 5%.
 - [ ] LASSO-penalised quantile regression with current values and four lags, at both horizons, as in Chart 2.
 - [ ] Write down where the results match the note and where they differ.
 
