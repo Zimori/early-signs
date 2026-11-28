@@ -46,52 +46,54 @@ def kupiec(hits, n, p=QUANTILE):
     return chi2.sf(lr, 1)
 
 
-rows = []
-for h, target_name, target in targets:
-    if h != 1:
-        continue  # 20-quarter targets leave too few independent out-of-sample points
-    y_all = target[target.index >= FIRST].dropna()
-    for name in ["(none)", *lagged]:
-        x_all = pd.Series(0.0, index=y_all.index) if name == "(none)" else lagged[name].reindex(y_all.index)
-        forecasts = {}
-        for train, origin in walk_forward(y_all.index, h, FIRST_ORIGIN):
-            if origin not in x_all.index or np.isnan(x_all[origin]):
-                continue
-            y, x = y_all[train], x_all[train]
-            keep = x.notna()
+# guarded so src/oos_realtime.py can import the lagged predictors and kupiec()
+if __name__ == "__main__":
+    rows = []
+    for h, target_name, target in targets:
+        if h != 1:
+            continue  # 20-quarter targets leave too few independent out-of-sample points
+        y_all = target[target.index >= FIRST].dropna()
+        for name in ["(none)", *lagged]:
+            x_all = pd.Series(0.0, index=y_all.index) if name == "(none)" else lagged[name].reindex(y_all.index)
+            forecasts = {}
+            for train, origin in walk_forward(y_all.index, h, FIRST_ORIGIN):
+                if origin not in x_all.index or np.isnan(x_all[origin]):
+                    continue
+                y, x = y_all[train], x_all[train]
+                keep = x.notna()
+                if name == "(none)":
+                    fit = sm.QuantReg(y, np.ones(len(y))).fit(q=QUANTILE)
+                    forecasts[origin] = fit.params.iloc[0]
+                else:
+                    fit = sm.QuantReg(y[keep], sm.add_constant(x[keep])).fit(q=QUANTILE, max_iter=5000)
+                    forecasts[origin] = fit.params.iloc[0] + fit.params.iloc[1] * x_all[origin]  # const, slope
+            f = pd.Series(forecasts)
+            actual = y_all[f.index]
+            loss = (actual - f) * (QUANTILE - (actual < f))  # pinball loss per forecast
             if name == "(none)":
-                fit = sm.QuantReg(y, np.ones(len(y))).fit(q=QUANTILE)
-                forecasts[origin] = fit.params.iloc[0]
-            else:
-                fit = sm.QuantReg(y[keep], sm.add_constant(x[keep])).fit(q=QUANTILE, max_iter=5000)
-                forecasts[origin] = fit.params.iloc[0] + fit.params.iloc[1] * x_all[origin]  # const, slope
-        f = pd.Series(forecasts)
-        actual = y_all[f.index]
-        loss = (actual - f) * (QUANTILE - (actual < f))  # pinball loss per forecast
-        if name == "(none)":
-            base_loss = loss
-        # gains compare average losses, so every model must forecast the same quarters
-        assert loss.index.equals(base_loss.index), f"{name} misses forecast dates"
-        # yoy targets of neighbouring quarters share 3 quarters, so their losses are correlated
-        overlap = 3 if target_name == "yoy" else 0
-        for period, mask in [("all", f.index == f.index), ("pre_covid", f.index + h < COVID)]:
-            hits = int((actual[mask] < f[mask]).sum())
-            # Diebold-Mariano: is the loss lower than with no predictor? One-sided, HAC errors
-            d = (base_loss - loss)[mask].dropna()
-            dm_p = None if name == "(none)" else norm.sf(
-                sm.OLS(d.values, np.ones(len(d))).fit(cov_type="HAC", cov_kwds={"maxlags": overlap}).tvalues[0])
-            rows.append({"target": target_name, "predictor": name, "period": period,
-                         "forecasts": int(mask.sum()), "pinball": loss[mask].mean(),
-                         "hits": hits, "kupiec_p": kupiec(hits, int(mask.sum())), "dm_p": dm_p})
+                base_loss = loss
+            # gains compare average losses, so every model must forecast the same quarters
+            assert loss.index.equals(base_loss.index), f"{name} misses forecast dates"
+            # yoy targets of neighbouring quarters share 3 quarters, so their losses are correlated
+            overlap = 3 if target_name == "yoy" else 0
+            for period, mask in [("all", f.index == f.index), ("pre_covid", f.index + h < COVID)]:
+                hits = int((actual[mask] < f[mask]).sum())
+                # Diebold-Mariano: is the loss lower than with no predictor? One-sided, HAC errors
+                d = (base_loss - loss)[mask].dropna()
+                dm_p = None if name == "(none)" else norm.sf(
+                    sm.OLS(d.values, np.ones(len(d))).fit(cov_type="HAC", cov_kwds={"maxlags": overlap}).tvalues[0])
+                rows.append({"target": target_name, "predictor": name, "period": period,
+                             "forecasts": int(mask.sum()), "pinball": loss[mask].mean(),
+                             "hits": hits, "kupiec_p": kupiec(hits, int(mask.sum())), "dm_p": dm_p})
 
-out = pd.DataFrame(rows)
-base = out[out["predictor"] == "(none)"].set_index(["target", "period"])["pinball"].rename("base")
-out = out.join(base, on=["target", "period"])
-out["gain_vs_none_%"] = 100 * (1 - out["pinball"] / out.pop("base"))
-insample = {t: pd.read_csv(f"report/univariate_qr_h1_{t}.csv").set_index("predictor")["rank"] for t in ("qoq", "yoy")}
-out["insample_rank"] = [insample[t].get(p) for t, p in zip(out["target"], out["predictor"])]
-out = out.sort_values(["target", "period", "pinball"])
-for (t, period), g in out.groupby(["target", "period"], sort=False):
-    print(f"\n{t}, {period}: {g['forecasts'].iloc[0]} forecasts, {FIRST_ORIGIN} on")
-    print(g.drop(columns=["target", "period", "forecasts"]).round(3).to_string(index=False))
-out.to_csv("report/oos_univariate_h1.csv", index=False)
+    out = pd.DataFrame(rows)
+    base = out[out["predictor"] == "(none)"].set_index(["target", "period"])["pinball"].rename("base")
+    out = out.join(base, on=["target", "period"])
+    out["gain_vs_none_%"] = 100 * (1 - out["pinball"] / out.pop("base"))
+    insample = {t: pd.read_csv(f"report/univariate_qr_h1_{t}.csv").set_index("predictor")["rank"] for t in ("qoq", "yoy")}
+    out["insample_rank"] = [insample[t].get(p) for t, p in zip(out["target"], out["predictor"])]
+    out = out.sort_values(["target", "period", "pinball"])
+    for (t, period), g in out.groupby(["target", "period"], sort=False):
+        print(f"\n{t}, {period}: {g['forecasts'].iloc[0]} forecasts, {FIRST_ORIGIN} on")
+        print(g.drop(columns=["target", "period", "forecasts"]).round(3).to_string(index=False))
+    out.to_csv("report/oos_univariate_h1.csv", index=False)
