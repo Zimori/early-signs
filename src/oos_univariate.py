@@ -70,6 +70,8 @@ for h, target_name, target in targets:
         loss = (actual - f) * (QUANTILE - (actual < f))  # pinball loss per forecast
         if name == "(none)":
             base_loss = loss
+        # gains compare average losses, so every model must forecast the same quarters
+        assert loss.index.equals(base_loss.index), f"{name} misses forecast dates"
         # yoy targets of neighbouring quarters share 3 quarters, so their losses are correlated
         overlap = 3 if target_name == "yoy" else 0
         for period, mask in [("all", f.index == f.index), ("pre_covid", f.index + h < COVID)]:
