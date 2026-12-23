@@ -20,6 +20,7 @@ from walk_forward import walk_forward
 FIRST = pd.Period("1993Q1", freq="Q")  # the note's start
 FIRST_ORIGIN = "2003Q1"  # 10 years of training before the first forecast
 COVID = pd.Period("2020Q1", freq="Q")
+RECESSION = pd.period_range("2008Q2", "2009Q2", freq="Q")  # CDCEF: the quarter after the peak to the trough
 
 lags = pd.read_csv("data/reference/publication_lags.csv", index_col="column")["lag_quarters"]
 
@@ -76,7 +77,10 @@ if __name__ == "__main__":
             assert loss.index.equals(base_loss.index), f"{name} misses forecast dates"
             # yoy targets of neighbouring quarters share 3 quarters, so their losses are correlated
             overlap = 3 if target_name == "yoy" else 0
-            for period, mask in [("all", f.index == f.index), ("pre_covid", f.index + h < COVID)]:
+            pre_covid = f.index + h < COVID
+            # the last one shows how much of the pre-Covid gain is the 2008-09 recession alone
+            for period, mask in [("all", f.index == f.index), ("pre_covid", pre_covid),
+                                 ("pre_covid_no_2008", pre_covid & ~(f.index + h).isin(RECESSION))]:
                 hits = int((actual[mask] < f[mask]).sum())
                 # Diebold-Mariano: is the loss lower than with no predictor? One-sided, HAC errors
                 d = (base_loss - loss)[mask].dropna()
