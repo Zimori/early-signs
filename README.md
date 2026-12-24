@@ -57,7 +57,7 @@ With about 130 quarters since 1993, the boosted model may well lose to the linea
 
 ### Validation
 
-Forecasts are produced with an expanding walk-forward window: train on everything up to quarter $t$, forecast $t+h$, move one quarter forward. For $h = 4$, consecutive targets overlap by three quarters, so the last $h-1$ training observations before each forecast date are dropped (purging, as described by López de Prado, 2018). Variable selection, including the LASSO penalty, is redone inside each training window. Tests will check that no training target uses data from after the forecast date.
+Forecasts are produced with an expanding walk-forward window: train on everything up to quarter $t$, forecast $t+h$, move one quarter forward. For $h = 4$, consecutive targets overlap by three quarters, so the last $h-1$ training observations before each forecast date are dropped (purging, as described by López de Prado, 2018), plus one more because INSEE publishes GDP about a month after the quarter ends: a target ending at $t+h$ is only known at the end of $t+h+1$. Variable selection, including the LASSO penalty, is redone inside each training window. The splits are in `src/walk_forward.py`, and `tests/test_walk_forward.py` checks that no training target is published after the forecast date.
 
 ### Evaluation
 
